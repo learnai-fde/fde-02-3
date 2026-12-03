@@ -150,7 +150,7 @@ def execute_safe_read_only_query(
     def _authorizer(
         action_code: int,
         arg1: str | None,
-        _arg2: str | None,
+        arg2: str | None,
         _db_name: str | None,
         _trigger_name: str | None,
     ) -> int:
@@ -162,9 +162,9 @@ def execute_safe_read_only_query(
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
         if action_code == sqlite3.SQLITE_FUNCTION:
-            if arg1 is None:
+            fn_name = (arg2 or "").lower()
+            if not fn_name:
                 return sqlite3.SQLITE_OK
-            fn_name = arg1.lower()
             if fn_name not in _ALLOWED_SQL_FUNCTIONS:
                 if fn_name not in blocked_functions:
                     blocked_functions.append(fn_name)
