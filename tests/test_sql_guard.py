@@ -1,4 +1,4 @@
-"""Tests for read-only SQL validation and safe SQLite query execution."""
+"""Tests for defense-in-depth read-only SQL execution and table/function allow-lists."""
 
 import sqlite3
 import pytest
@@ -9,7 +9,7 @@ from fde_02_3.sql_guard import execute_safe_read_only_query, validate_read_only_
 def _make_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE shipments (id TEXT, status TEXT, weight_kg REAL)")
-    conn.execute("CREATE TABLE audit_secrets (id TEXT, token TEXT)")
+    conn.execute("CREATE TABLE secret_records (id TEXT, token TEXT)")
     conn.executemany(
         "INSERT INTO shipments VALUES (?, ?, ?)",
         [
@@ -18,7 +18,8 @@ def _make_db() -> sqlite3.Connection:
             ("s-3", "delivered", 85.0),
         ],
     )
-    conn.execute("INSERT INTO audit_secrets VALUES ('a-1', 'top-secret')")
+    conn.execute("INSERT INTO secret_records VALUES ('a-1', 'top-secret')")
+    conn.commit()
     return conn
 
 
@@ -37,14 +38,66 @@ def test_execute_safe_read_only_query_with_params_and_truncation() -> None:
     assert res.truncated is True
 
 
-def test_validate_and_execute_reject_mutations_and_disallowed_tables() -> None:
+def test_quoted_cte_subquery_and_string_literal_queries() -> None:
+    conn = _make_db()
+    cte_sql = """
+    WITH filtered AS (
+        SELECT id, status FROM "shipments" WHERE status != ?
+    )
+    SELECT id FROM [filtered] WHERE id IN (SELECT id FROM `shipments` WHERE weight_kg > ?)
+    ORDER BY id
+    """
+    res = execute_safe_read_only_query(
+        conn,
+        cte_sql,
+        params=("cancelled", 50.0),
+        allowed_tables={"shipments"},
+        max_rows=10,
+    )
+    assert [r["id"] for r in res.rows] == ["s-1", "s-2", "s-3"]
+
+    # Harmless query with reserved words and semicolon inside string literals / comments
+    lit_res = execute_safe_read_only_query(
+        conn,
+        "-- comment mentioning delete or drop\nSELECT 'update; drop' AS note, COUNT(*) AS cnt FROM shipments",
+        allowed_tables={"shipments"},
+    )
+    assert lit_res.row_count == 1
+    assert lit_res.rows[0]["note"] == "update; drop"
+
+
+def test_requires_allowed_tables_and_blocks_disallowed_tables_or_functions() -> None:
     conn = _make_db()
 
+    with pytest.raises(ValueError):
+        execute_safe_read_only_query(conn, "SELECT id FROM shipments")
+
+    with pytest.raises(ValueError):
+        execute_safe_read_only_query(conn, "SELECT id FROM shipments", allowed_tables=set())
+
+    with pytest.raises(ValueError):
+        execute_safe_read_only_query(
+            conn,
+            "SELECT id FROM shipments",
+            allowed_tables={"shipments"},
+            max_rows=0,
+        )
+
+    # Disallowed SQL function (e.g. sqlite_version / load_extension / custom function)
+    with pytest.raises(ValueError):
+        execute_safe_read_only_query(
+            conn,
+            "SELECT sqlite_version() AS ver FROM shipments",
+            allowed_tables={"shipments"},
+        )
+
     for bad_sql in [
+        'SELECT * FROM "secret_records";',
+        "SELECT * FROM `secret_records`;",
+        "SELECT * FROM [secret_records];",
         "DELETE FROM shipments;",
         "DROP TABLE shipments;",
         "SELECT * FROM shipments; DELETE FROM shipments;",
-        "SELECT * FROM audit_secrets;",
     ]:
         with pytest.raises(ValueError):
             execute_safe_read_only_query(
@@ -53,4 +106,4 @@ def test_validate_and_execute_reject_mutations_and_disallowed_tables() -> None:
                 allowed_tables={"shipments"},
             )
 
-    assert validate_read_only_sql("SELECT id FROM shipments", {"shipments"}) == "SELECT id FROM shipments"
+    assert validate_read_only_sql("SELECT id FROM shipments") == "SELECT id FROM shipments"
