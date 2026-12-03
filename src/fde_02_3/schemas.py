@@ -45,7 +45,7 @@ class DocumentExcerpt(BaseModel):
 
 
 class TableRow(BaseModel):
-    """Represents one row from a pre-extracted or relational table with column-to-value mapping."""
+    """Represents one row from a pre-extracted or relational table."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -57,6 +57,25 @@ class TableRow(BaseModel):
     @classmethod
     def _validate_table_name(cls, value: str) -> str:
         return _require_non_blank(value, "table_name")
+
+    @field_validator("values")
+    @classmethod
+    def _validate_scalar_values(cls, values: dict[str, Any]) -> dict[str, Any]:
+        for column, value in values.items():
+            _require_non_blank(column, "column name")
+            if value is None or isinstance(value, bool):
+                continue
+            if isinstance(value, int):
+                continue
+            if isinstance(value, float):
+                _require_finite(value, f"Column '{column}'")
+                continue
+            if isinstance(value, str):
+                continue
+            raise ValueError(
+                f"Column '{column}' must contain a JSON-compatible scalar value"
+            )
+        return values
 
 
 class ExcerptMatch(BaseModel):
@@ -98,6 +117,8 @@ class QueryExecutionResult(BaseModel):
     def _validate_result_consistency(self) -> "QueryExecutionResult":
         if self.row_count != len(self.rows):
             raise ValueError("row_count must match len(rows)")
+        if len(self.columns) != len(set(self.columns)):
+            raise ValueError("columns must contain unique names")
         expected_cols = set(self.columns)
         for row in self.rows:
             if set(row.keys()) != expected_cols:
