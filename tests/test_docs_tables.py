@@ -37,9 +37,19 @@ def test_table_row_and_excerpt_schemas() -> None:
     row = TableRow(
         table_name="shipments",
         row_index=0,
-        values={"id": "s-1", "status": "delivered"},
+        values={"id": "s-1", "weight_kg": 120.0, "priority": True, "note": None},
     )
     assert row.row_index == 0
+
+    for bad_values in [
+        {"nested": {"a": 1}},
+        {"items": [1, 2, 3]},
+        {"   ": "blank col"},
+        {"weight_kg": float("nan")},
+        {"weight_kg": float("inf")},
+    ]:
+        with pytest.raises(ValidationError):
+            TableRow(table_name="shipments", row_index=0, values=bad_values)
 
     with pytest.raises(ValidationError):
         DocumentExcerpt(
