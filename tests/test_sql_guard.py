@@ -56,7 +56,6 @@ def test_quoted_cte_subquery_and_string_literal_queries() -> None:
     )
     assert [r["id"] for r in res.rows] == ["s-1", "s-2", "s-3"]
 
-    # Harmless query with reserved words and semicolon inside string literals / comments
     lit_res = execute_safe_read_only_query(
         conn,
         "-- comment mentioning delete or drop\nSELECT 'update; drop' AS note, COUNT(*) AS cnt FROM shipments",
@@ -64,6 +63,21 @@ def test_quoted_cte_subquery_and_string_literal_queries() -> None:
     )
     assert lit_res.row_count == 1
     assert lit_res.rows[0]["note"] == "update; drop"
+
+
+def test_blocks_attached_database_even_with_allowed_table_name() -> None:
+    conn = _make_db()
+    conn.execute("ATTACH DATABASE ':memory:' AS archive_db")
+    conn.execute("CREATE TABLE archive_db.shipments (id TEXT, status TEXT, weight_kg REAL)")
+    conn.execute("INSERT INTO archive_db.shipments VALUES ('arch-1', 'archived', 999.0)")
+    conn.commit()
+
+    with pytest.raises(ValueError):
+        execute_safe_read_only_query(
+            conn,
+            "SELECT id FROM archive_db.shipments",
+            allowed_tables={"shipments"},
+        )
 
 
 def test_requires_allowed_tables_and_blocks_disallowed_tables_or_functions() -> None:
@@ -83,7 +97,6 @@ def test_requires_allowed_tables_and_blocks_disallowed_tables_or_functions() -> 
             max_rows=0,
         )
 
-    # Disallowed SQL function (e.g. sqlite_version / load_extension / custom function)
     with pytest.raises(ValueError):
         execute_safe_read_only_query(
             conn,
