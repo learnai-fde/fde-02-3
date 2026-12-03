@@ -1,4 +1,4 @@
-"""Pydantic schemas for PDF/OCR document excerpts and read-only SQL results."""
+"""Pydantic schemas for pre-extracted PDF/OCR excerpts, table rows, and SQL results."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _require_non_blank(value: str, field_name: str) -> str:
 
 
 class DocumentExcerpt(BaseModel):
-    """Extracted text excerpt from a PDF, table, or OCR-scanned document."""
+    """Pre-extracted text excerpt from a PDF, table, or OCR-scanned document."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -42,6 +42,21 @@ class DocumentExcerpt(BaseModel):
     @classmethod
     def _validate_finite_ocr(cls, value: float) -> float:
         return _require_finite(value, "ocr_confidence")
+
+
+class TableRow(BaseModel):
+    """Represents one row from a pre-extracted or relational table with column-to-value mapping."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    table_name: str = Field(min_length=1)
+    row_index: int = Field(ge=0)
+    values: dict[str, Any]
+
+    @field_validator("table_name")
+    @classmethod
+    def _validate_table_name(cls, value: str) -> str:
+        return _require_non_blank(value, "table_name")
 
 
 class ExcerptMatch(BaseModel):
@@ -80,7 +95,11 @@ class QueryExecutionResult(BaseModel):
         return _require_non_blank(value, "sql")
 
     @model_validator(mode="after")
-    def _validate_row_count(self) -> "QueryExecutionResult":
+    def _validate_result_consistency(self) -> "QueryExecutionResult":
         if self.row_count != len(self.rows):
             raise ValueError("row_count must match len(rows)")
+        expected_cols = set(self.columns)
+        for row in self.rows:
+            if set(row.keys()) != expected_cols:
+                raise ValueError("Each row must contain the exact declared columns")
         return self
