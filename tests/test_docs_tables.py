@@ -1,10 +1,10 @@
-"""Tests for PDF, table, and OCR-scanned document excerpt search."""
+"""Tests for pre-extracted PDF/OCR excerpt search and TableRow schema validation."""
 
 import pytest
 from pydantic import ValidationError
 
 from fde_02_3.docs_tables import search_document_excerpts
-from fde_02_3.schemas import DocumentExcerpt
+from fde_02_3.schemas import DocumentExcerpt, TableRow
 
 
 def test_search_document_excerpts_flags_low_ocr_confidence() -> None:
@@ -33,7 +33,14 @@ def test_search_document_excerpts_flags_low_ocr_confidence() -> None:
     assert by_id["pdf-1"].low_ocr_warning is False
 
 
-def test_document_excerpt_schema_rejects_invalid_ocr_confidence() -> None:
+def test_table_row_and_excerpt_schemas() -> None:
+    row = TableRow(
+        table_name="shipments",
+        row_index=0,
+        values={"id": "s-1", "status": "delivered"},
+    )
+    assert row.row_index == 0
+
     with pytest.raises(ValidationError):
         DocumentExcerpt(
             excerpt_id="e-1",
