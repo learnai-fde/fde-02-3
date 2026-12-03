@@ -129,7 +129,6 @@ def validate_read_only_sql(sql: str) -> str:
     tokens, semicolons, trailing_after_semicolon = _scan_sql_outside_literals_and_comments(stripped)
     if semicolons > 1 or trailing_after_semicolon:
         raise ValueError("Multiple SQL statements or trailing content after semicolon are not allowed")
-
     without_trailing_semi = stripped[:-1].strip() if stripped.endswith(";") else stripped
     if not tokens:
         raise ValueError("SQL query must contain keywords")
@@ -179,7 +178,7 @@ def execute_safe_read_only_query(
         if action_code == sqlite3.SQLITE_READ:
             table_name = (arg1 or "").lower()
             schema_name = (db_name or "").lower()
-            disallowed_db = schema_name != "main"
+            disallowed_db = db_name is not None and schema_name != "main"
             if disallowed_db or table_name not in normalized_allowed:
                 label = (
                     f"{schema_name}.{table_name}"
