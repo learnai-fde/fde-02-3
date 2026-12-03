@@ -170,9 +170,14 @@ def execute_safe_read_only_query(
         if action_code == sqlite3.SQLITE_READ:
             table_name = (arg1 or "").lower()
             schema_name = (db_name or "").lower()
-            if schema_name != "main" or table_name not in normalized_allowed:
-                label = f"{schema_name}.{table_name}" if schema_name else table_name
-                if label not in blocked_tables:
+            disallowed_db = db_name is not None and schema_name != "main"
+            if disallowed_db or table_name not in normalized_allowed:
+                label = (
+                    f"{schema_name}.{table_name}"
+                    if (disallowed_db and table_name)
+                    else table_name
+                )
+                if label and label not in blocked_tables:
                     blocked_tables.append(label)
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
