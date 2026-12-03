@@ -49,10 +49,11 @@ _ALLOWED_SQL_FUNCTIONS = {
 
 
 def _scan_sql_outside_literals_and_comments(sql: str) -> tuple[list[str], int, bool]:
-    """Return SQL keywords outside strings, quoted identifiers, and comments."""
+    """Return SQL keywords outside strings/identifiers, semicolon count, and trailing-after-; flag."""
     tokens: list[str] = []
     semicolons = 0
-    last_significant_is_semicolon = False
+    saw_semicolon = False
+    trailing_after_semicolon = False
     i = 0
     n = len(sql)
     word_buf: list[str] = []
@@ -70,11 +71,15 @@ def _scan_sql_outside_literals_and_comments(sql: str) -> tuple[list[str], int, b
             continue
         if ch == "-" and i + 1 < n and sql[i + 1] == "-":
             _flush_word()
+            if saw_semicolon:
+                trailing_after_semicolon = True
             nl = sql.find("\n", i + 2)
             i = n if nl == -1 else nl + 1
             continue
         if ch == "/" and i + 1 < n and sql[i + 1] == "*":
             _flush_word()
+            if saw_semicolon:
+                trailing_after_semicolon = True
             close = sql.find("*/", i + 2)
             if close == -1:
                 raise ValueError("Unterminated SQL block comment")
@@ -82,6 +87,8 @@ def _scan_sql_outside_literals_and_comments(sql: str) -> tuple[list[str], int, b
             continue
         if ch in {"'", '"', "`", "["}:
             _flush_word()
+            if saw_semicolon:
+                trailing_after_semicolon = True
             closing = "]" if ch == "[" else ch
             i += 1
             while i < n:
@@ -94,34 +101,36 @@ def _scan_sql_outside_literals_and_comments(sql: str) -> tuple[list[str], int, b
                 i += 1
             else:
                 raise ValueError("Unterminated SQL string or quoted identifier")
-            last_significant_is_semicolon = False
             continue
         if ch == ";":
             _flush_word()
             semicolons += 1
-            last_significant_is_semicolon = True
+            saw_semicolon = True
             i += 1
             continue
         if ch.isalnum() or ch == "_":
+            if saw_semicolon:
+                trailing_after_semicolon = True
             word_buf.append(ch)
-            last_significant_is_semicolon = False
         else:
+            if saw_semicolon:
+                trailing_after_semicolon = True
             _flush_word()
-            last_significant_is_semicolon = False
         i += 1
 
     _flush_word()
-    return tokens, semicolons, last_significant_is_semicolon
+    return tokens, semicolons, trailing_after_semicolon
 
 
 def validate_read_only_sql(sql: str) -> str:
-    """Preliminary read-only SQL check ignoring string literals, identifiers, and comments."""
+    """Preliminary read-only SQL check rejecting extra statements or trailing semicolon content."""
     _require_non_blank(sql, "sql")
     stripped = sql.strip()
-    tokens, semicolons, trailing_semicolon = _scan_sql_outside_literals_and_comments(stripped)
-    if semicolons > 1 or (semicolons == 1 and not trailing_semicolon):
-        raise ValueError("Multiple SQL statements are not allowed")
-    without_trailing_semi = stripped
+    tokens, semicolons, trailing_after_semicolon = _scan_sql_outside_literals_and_comments(stripped)
+    if semicolons > 1 or trailing_after_semicolon:
+        raise ValueError("Multiple SQL statements or trailing content after semicolon are not allowed")
+
+    without_trailing_semi = stripped[:-1].strip() if stripped.endswith(";") else stripped
     if not tokens:
         raise ValueError("SQL query must contain keywords")
 
@@ -135,7 +144,7 @@ def validate_read_only_sql(sql: str) -> str:
         if kw in tokens:
             raise ValueError(f"Forbidden SQL keyword detected: {kw}")
 
-    return without_trailing_semi.strip()
+    return without_trailing_semi
 
 
 def execute_safe_read_only_query(
@@ -170,7 +179,7 @@ def execute_safe_read_only_query(
         if action_code == sqlite3.SQLITE_READ:
             table_name = (arg1 or "").lower()
             schema_name = (db_name or "").lower()
-            disallowed_db = db_name is not None and schema_name != "main"
+            disallowed_db = schema_name != "main"
             if disallowed_db or table_name not in normalized_allowed:
                 label = (
                     f"{schema_name}.{table_name}"
