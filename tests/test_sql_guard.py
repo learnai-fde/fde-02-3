@@ -80,6 +80,31 @@ def test_blocks_attached_database_even_with_allowed_table_name() -> None:
         )
 
 
+def test_rejects_trailing_content_after_semicolon_and_unsafe_sql() -> None:
+    conn = _make_db()
+
+    with pytest.raises(ValueError):
+        validate_read_only_sql("SELECT id FROM shipments; /* trailing comment */")
+
+    for bad_sql in [
+        "SELECT id FROM shipments; /* another statement */",
+        'SELECT * FROM "secret_records";',
+        "SELECT * FROM `secret_records`;",
+        "SELECT * FROM [secret_records];",
+        "DELETE FROM shipments;",
+        "DROP TABLE shipments;",
+        "SELECT * FROM shipments; DELETE FROM shipments;",
+    ]:
+        with pytest.raises(ValueError):
+            execute_safe_read_only_query(
+                conn,
+                bad_sql,
+                allowed_tables={"shipments"},
+            )
+
+    assert validate_read_only_sql("SELECT id FROM shipments") == "SELECT id FROM shipments"
+
+
 def test_requires_allowed_tables_and_blocks_disallowed_tables_or_functions() -> None:
     conn = _make_db()
 
@@ -103,20 +128,3 @@ def test_requires_allowed_tables_and_blocks_disallowed_tables_or_functions() -> 
             "SELECT sqlite_version() AS ver FROM shipments",
             allowed_tables={"shipments"},
         )
-
-    for bad_sql in [
-        'SELECT * FROM "secret_records";',
-        "SELECT * FROM `secret_records`;",
-        "SELECT * FROM [secret_records];",
-        "DELETE FROM shipments;",
-        "DROP TABLE shipments;",
-        "SELECT * FROM shipments; DELETE FROM shipments;",
-    ]:
-        with pytest.raises(ValueError):
-            execute_safe_read_only_query(
-                conn,
-                bad_sql,
-                allowed_tables={"shipments"},
-            )
-
-    assert validate_read_only_sql("SELECT id FROM shipments") == "SELECT id FROM shipments"
