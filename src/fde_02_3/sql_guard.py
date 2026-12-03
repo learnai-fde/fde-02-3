@@ -49,7 +49,9 @@ _ALLOWED_SQL_FUNCTIONS = {
 
 
 def _scan_sql_outside_literals_and_comments(sql: str) -> tuple[list[str], int, bool]:
-    """Return SQL keywords outside strings/identifiers, semicolon count, and trailing-after-; flag."""
+    """Return SQL keywords outside strings/identifiers, semicolon count,
+    and whether significant content follows a semicolon.
+    """
     tokens: list[str] = []
     semicolons = 0
     saw_semicolon = False
@@ -128,7 +130,9 @@ def validate_read_only_sql(sql: str) -> str:
     stripped = sql.strip()
     tokens, semicolons, trailing_after_semicolon = _scan_sql_outside_literals_and_comments(stripped)
     if semicolons > 1 or trailing_after_semicolon:
-        raise ValueError("Multiple SQL statements or trailing content after semicolon are not allowed")
+        raise ValueError(
+            "Multiple SQL statements or trailing content after semicolon are not allowed"
+        )
     without_trailing_semi = stripped[:-1].strip() if stripped.endswith(";") else stripped
     if not tokens:
         raise ValueError("SQL query must contain keywords")
@@ -178,7 +182,7 @@ def execute_safe_read_only_query(
         if action_code == sqlite3.SQLITE_READ:
             table_name = (arg1 or "").lower()
             schema_name = (db_name or "").lower()
-            disallowed_db = db_name is not None and schema_name != "main"
+            disallowed_db = schema_name != "main"
             if disallowed_db or table_name not in normalized_allowed:
                 label = (
                     f"{schema_name}.{table_name}"
@@ -191,7 +195,7 @@ def execute_safe_read_only_query(
             return sqlite3.SQLITE_OK
         if action_code == sqlite3.SQLITE_FUNCTION:
             fn_name = (arg2 or "").lower()
-            if fn_name not in _ALLOWED_SQL_FUNCTIONS:
+            if not fn_name or fn_name not in _ALLOWED_SQL_FUNCTIONS:
                 if fn_name not in blocked_functions:
                     blocked_functions.append(fn_name)
                 return sqlite3.SQLITE_DENY
@@ -219,6 +223,9 @@ def execute_safe_read_only_query(
         raise ValueError(f"Blocked or invalid read-only SQL query: {exc}") from exc
     finally:
         conn.set_authorizer(None)
+
+    if len(raw_columns) != len(set(raw_columns)):
+        raise ValueError("Query returned duplicate column names. Use unique SQL aliases.")
 
     truncated = len(fetched) > max_rows
     kept = fetched[:max_rows]
